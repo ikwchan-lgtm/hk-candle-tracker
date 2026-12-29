@@ -1,0 +1,77 @@
+name: Weekday HK Candle Sentiment Scrape
+
+on:
+  schedule:
+    # 09:30 HKT Monday–Friday (Hong Kong is UTC+8 year-round, no DST)
+    - cron: "30 1 * * 1-5"
+    # 10:15 HKT Monday–Friday safety re-check in case the Drive upload arrives slightly after 09:30
+    - cron: "15 2 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Run even on weekends / HK public holidays"
+        required: false
+        default: false
+        type: boolean
+      reprocess:
+        description: "Re-extract files already in history.json"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hk-candle-scrape
+  cancel-in-progress: false
+
+jobs:
+  scrape-and-publish:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Hong_Kong
+      DRIVE_FOLDER_ID: ${{ vars.DRIVE_FOLDER_ID || '1AXu3G0Hc91tkDGqyn0pszylhd9VRd7cs' }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Tesseract OCR
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch Google Drive *2.jpg & extract 陽燭 / 陰燭 percentages
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ inputs.force }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --force"
+          fi
+          if [ "${{ inputs.reprocess }}" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --reprocess"
+          fi
+          python3 scripts/fetch_and_extract.py $EXTRA_ARGS
+
+      - name: Commit updated data to GitHub Pages (docs/data)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data/history.json docs/data/history.csv
+          if git diff --staged --quiet; then
+            echo "No new *2.jpg records to commit."
+          else
+            TODAY_HKT=$(TZ=Asia/Hong_Kong date +%Y-%m-%d)
+            git commit -m "chore(data): update (全日) 收陽燭定陰燭 stats for ${TODAY_HKT}"
+            git push
+          fi

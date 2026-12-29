@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>(全日) 收陽燭定陰燭 — 港股散戶每日投票統計</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-badge">HKT 工作日自動更新</span>
+        <h1>(全日) 收陽燭定陰燭</h1>
+        <p class="subtitle">香港每個工作日 09:30 自動從 Google Drive (<code>*2.jpg</code>) 提取「陽燭」與「陰燭」百分比（公眾假期自動跳過）</p>
+      </div>
+      <div class="topbar-actions">
+        <a id="driveFolderLink" class="btn btn-outline" href="https://drive.google.com/drive/folders/1AXu3G0Hc91tkDGqyn0pszylhd9VRd7cs" target="_blank" rel="noopener noreferrer">
+          Google Drive 資料夾 ↗
+        </a>
+        <button id="exportCsvBtn" class="btn btn-primary" type="button">
+          下載 CSV (Excel 兼容)
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-grid">
+    <!-- Hero Latest Day Card -->
+    <section class="card hero-card" aria-labelledby="latestHeading">
+      <div class="card-header">
+        <div>
+          <span class="eyebrow">最新工作日紀錄 · Latest Weekday</span>
+          <h2 id="latestHeading" class="hero-date">載入中…</h2>
+        </div>
+        <div class="hero-meta">
+          <span id="latestMajorityBadge" class="majority-badge">—</span>
+          <a id="latestFileLink" class="file-pill" href="#" target="_blank" rel="noopener noreferrer">—</a>
+        </div>
+      </div>
+
+      <div class="hero-body">
+        <div class="donut-wrap">
+          <svg id="latestDonut" viewBox="0 0 220 220" class="donut-svg" role="img" aria-label="陽燭與陰燭比例圓餅圖">
+            <circle cx="110" cy="110" r="80" fill="none" stroke="#e2e8f0" stroke-width="34" />
+            <circle id="donutYinArc" cx="110" cy="110" r="80" fill="none" stroke="#dc3912" stroke-width="34" transform="rotate(-90 110 110)" />
+            <circle id="donutYangArc" cx="110" cy="110" r="80" fill="none" stroke="#3366cc" stroke-width="34" transform="rotate(-90 110 110)" />
+          </svg>
+          <div class="donut-center">
+            <span class="donut-center-label">多數預期</span>
+            <strong id="donutCenterTitle">—</strong>
+            <span id="donutCenterSpread" class="donut-spread">—</span>
+          </div>
+        </div>
+
+        <div class="hero-stats">
+          <div class="stat-row yang-stat">
+            <div class="stat-label">
+              <span class="dot dot-yang"></span>
+              <div>
+                <strong>陽燭</strong>
+                <small>Bullish Candle (Blue)</small>
+              </div>
+            </div>
+            <div id="latestYangVal" class="stat-pct">—%</div>
+          </div>
+
+          <div class="stat-row yin-stat">
+            <div class="stat-label">
+              <span class="dot dot-yin"></span>
+              <div>
+                <strong>陰燭</strong>
+                <small>Bearish Candle (Red)</small>
+              </div>
+            </div>
+            <div id="latestYinVal" class="stat-pct">—%</div>
+          </div>
+
+          <div class="split-bar-large" aria-hidden="true">
+            <div id="heroBarYang" class="split-yang" style="width: 50%"></div>
+            <div id="heroBarYin" class="split-yin" style="width: 50%"></div>
+          </div>
+
+          <div class="updated-note">
+            <span>最後更新：<code id="lastUpdatedText">—</code></span>
+            <span>提取引擎：<code id="latestMethodText">—</code></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="統計摘要">
+      <div class="card kpi-card">
+        <span class="kpi-title">累積工作日數</span>
+        <strong id="kpiTotalDays" class="kpi-value">0</strong>
+        <span class="kpi-sub">已記錄交易日</span>
+      </div>
+      <div class="card kpi-card">
+        <span class="kpi-title">平均陽燭比例</span>
+        <strong id="kpiAvgYang" class="kpi-value kpi-yang">—%</strong>
+        <span class="kpi-sub">歷史平均值</span>
+      </div>
+      <div class="card kpi-card">
+        <span class="kpi-title">平均陰燭比例</span>
+        <strong id="kpiAvgYin" class="kpi-value kpi-yin">—%</strong>
+        <span class="kpi-sub">歷史平均值</span>
+      </div>
+      <div class="card kpi-card">
+        <span class="kpi-title">陽燭多數日數</span>
+        <strong id="kpiYangMajorityDays" class="kpi-value">—</strong>
+        <span id="kpiYangMajorityPct" class="kpi-sub">佔總日數 —%</span>
+      </div>
+    </section>
+
+    <!-- Historical Trend Chart -->
+    <section class="card chart-card" aria-labelledby="trendHeading">
+      <div class="card-header">
+        <div>
+          <span class="eyebrow">歷史走勢 · Daily Trend</span>
+          <h2 id="trendHeading">每日「陽燭 vs 陰燭」百分比趨勢</h2>
+        </div>
+        <div class="range-tabs" role="group" aria-label="選擇時間範圍">
+          <button type="button" class="tab-btn active" data-range="20">近 20 日</button>
+          <button type="button" class="tab-btn" data-range="60">近 60 日</button>
+          <button type="button" class="tab-btn" data-range="all">全部</button>
+        </div>
+      </div>
+      <div class="chart-container">
+        <svg id="trendSvg" viewBox="0 0 860 280" preserveAspectRatio="xMidYMid meet" role="img" aria-label="每日陽燭與陰燭趨勢圖"></svg>
+        <div id="chartTooltip" class="chart-tooltip" hidden></div>
+      </div>
+    </section>
+
+    <!-- History Table -->
+    <section class="card table-card" aria-labelledby="historyHeading">
+      <div class="card-header table-header-bar">
+        <div>
+          <span class="eyebrow">每日紀錄 · Daily Records</span>
+          <h2 id="historyHeading">歷史數據明細</h2>
+        </div>
+        <div class="filter-controls">
+          <input id="searchInput" type="search" class="input-search" placeholder="搜尋日期或檔名 (例如 12282)…" aria-label="搜尋日期或檔名" />
+          <select id="majorityFilter" class="select-filter" aria-label="篩選多數方向">
+            <option value="all">全部方向</option>
+            <option value="陽燭">陽燭多數 (&gt;50%)</option>
+            <option value="陰燭">陰燭多數 (&gt;50%)</option>
+          </select>
+          <a class="btn btn-subtle" href="data/history.csv" download="hk_candle_sentiment_history.csv">原始 CSV</a>
+          <a class="btn btn-subtle" href="data/history.json" target="_blank" rel="noopener noreferrer">JSON</a>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>日期 (HKT)</th>
+              <th>星期</th>
+              <th>檔案名稱</th>
+              <th class="num-col">陽燭 (%)</th>
+              <th class="num-col">陰燭 (%)</th>
+              <th>比例分佈</th>
+              <th>多數</th>
+            </tr>
+          </thead>
+          <tbody id="historyTableBody">
+            <tr>
+              <td colspan="7" class="empty-cell">載入數據中…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Instant Browser Image Tester -->
+    <section class="card tester-card" aria-labelledby="testerHeading">
+      <div class="card-header">
+        <div>
+          <span class="eyebrow">即時圖片提取器 · Instant Image Analyzer</span>
+          <h2 id="testerHeading">手動上傳或拖放任何 <code>*2.jpg</code> 即時讀取百分比</h2>
+        </div>
+      </div>
+      <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="上傳或拖放圖片">
+        <input id="fileInput" type="file" accept="image/*" hidden />
+        <p class="drop-title">點擊選擇圖片，或將 <code>*2.jpg</code> 拖放到此處</p>
+        <p class="drop-sub">完全在瀏覽器本地運算（支援 Google Forms「(全日) 收陽燭定陰燭」圓餅圖截圖）</p>
+      </div>
+      <div id="testerResult" class="tester-result" hidden>
+        <div class="tester-preview-wrap">
+          <canvas id="testerCanvas" class="tester-canvas"></canvas>
+        </div>
+        <div class="tester-metrics">
+          <h3 id="testerFileName">—</h3>
+          <div class="tester-pills">
+            <div class="tester-pill yang">
+              <span>陽燭</span>
+              <strong id="testerYang">—%</strong>
+            </div>
+            <div class="tester-pill yin">
+              <span>陰燭</span>
+              <strong id="testerYin">—%</strong>
+            </div>
+          </div>
+          <p id="testerNote" class="tester-note"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>自動排程：逢星期一至五 09:30 HKT（香港公眾假期自動跳過）</span>
+      <span>資料來源：Google Drive 公開資料夾 <code>*2.jpg</code></span>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
