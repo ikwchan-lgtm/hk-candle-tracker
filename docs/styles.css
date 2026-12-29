@@ -17,6 +17,22 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", "Noto Sans TC", sans-serif;
@@ -510,6 +526,11 @@ code {
 }
 
 .drop-zone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   border: 2px dashed #cbd5e1;
   border-radius: 12px;
   padding: 1.75rem 1rem;
@@ -532,9 +553,43 @@ code {
 }
 
 .drop-sub {
-  margin: 0.3rem 0 0;
+  margin: 0.35rem 0 0;
   font-size: 0.82rem;
   color: var(--text-muted);
+}
+
+.drive-url-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+}
+
+.input-drive-url {
+  flex: 1;
+  min-width: 240px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0.55rem 0.8rem;
+  font-size: 0.88rem;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.tester-status {
+  margin-top: 0.85rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: 9px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.tester-status.error {
+  background: var(--yin-soft);
+  color: var(--yin);
+  border: 1px solid #fecaca;
 }
 
 .tester-result {

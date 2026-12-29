@@ -48,8 +48,8 @@ cd /Users/i/Desktop/Trial/hk-candle-tracker
 # Run scraper right now (--force runs even on weekends / HK public holidays)
 python3 scripts/fetch_and_extract.py --force
 
-# Preview the web dashboard locally at http://localhost:8080
-python3 -m http.server 8080 --directory docs
+# Preview the web dashboard locally at http://127.0.0.1:8080 (includes local HEIC .JPG & Drive URL API)
+python3 scripts/serve_local.py --port 8080
 ```
 
 ### Optional Configuration

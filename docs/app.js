@@ -6,6 +6,7 @@
     search: "",
     majority: "all",
     templates: null,
+    heicLibPromise: null,
   };
 
   const els = {
@@ -34,8 +35,13 @@
     searchInput: document.getElementById("searchInput"),
     majorityFilter: document.getElementById("majorityFilter"),
     historyTableBody: document.getElementById("historyTableBody"),
+    testerCard: document.getElementById("testerCard"),
+    testSampleBtn: document.getElementById("testSampleBtn"),
     dropZone: document.getElementById("dropZone"),
     fileInput: document.getElementById("fileInput"),
+    driveUrlInput: document.getElementById("driveUrlInput"),
+    analyzeUrlBtn: document.getElementById("analyzeUrlBtn"),
+    testerStatus: document.getElementById("testerStatus"),
     testerResult: document.getElementById("testerResult"),
     testerCanvas: document.getElementById("testerCanvas"),
     testerFileName: document.getElementById("testerFileName"),
@@ -43,6 +49,37 @@
     testerYin: document.getElementById("testerYin"),
     testerNote: document.getElementById("testerNote"),
   };
+
+  function setStatus(msg, isError = false) {
+    if (!msg) {
+      els.testerStatus.hidden = true;
+      els.testerStatus.textContent = "";
+      els.testerStatus.className = "tester-status";
+      return;
+    }
+    els.testerStatus.hidden = false;
+    els.testerStatus.textContent = msg;
+    els.testerStatus.className = "tester-status" + (isError ? " error" : "");
+  }
+
+  function showTesterOutput({ filename, yangPct, yinPct, note, previewDataUrl }) {
+    setStatus("");
+    els.testerResult.hidden = false;
+    els.testerFileName.textContent = filename;
+    els.testerYang.textContent = `${Number(yangPct).toFixed(1)}%`;
+    els.testerYin.textContent = `${Number(yinPct).toFixed(1)}%`;
+    els.testerNote.textContent = note || "";
+
+    if (previewDataUrl) {
+      const pImg = new Image();
+      pImg.onload = () => {
+        els.testerCanvas.width = pImg.naturalWidth;
+        els.testerCanvas.height = pImg.naturalHeight;
+        els.testerCanvas.getContext("2d").drawImage(pImg, 0, 0);
+      };
+      pImg.src = previewDataUrl;
+    }
+  }
 
   function setBadge(el, majority) {
     el.textContent = majority === "陽燭" ? "陽燭多數" : majority === "陰燭" ? "陰燭多數" : "持平";
@@ -69,7 +106,6 @@
     els.heroBarYang.style.width = `${yang}%`;
     els.heroBarYin.style.width = `${yin}%`;
 
-    // SVG donut: r=80 => circumference = 2 * pi * 80 = 502.6548
     const C = 2 * Math.PI * 80;
     const yangLen = (yang / 100) * C;
     const yinLen = (yin / 100) * C;
@@ -111,7 +147,6 @@
     svg.innerHTML = "";
     if (!state.records.length) return;
 
-    // Chronological order (oldest -> newest)
     let subset = [...state.records];
     if (state.range !== "all") {
       subset = subset.slice(0, Number(state.range));
@@ -134,7 +169,6 @@
       return el;
     };
 
-    // Grid lines at 0%, 25%, 50%, 75%, 100%
     for (const pct of [0, 25, 50, 75, 100]) {
       const y = padT + plotH * (1 - pct / 100);
       svg.appendChild(
@@ -207,26 +241,27 @@
         svg.appendChild(dl);
       }
 
-      const cYin = mk("circle", {
-        cx,
-        cy: yYin,
-        r: subset.length === 1 ? 6 : 4,
-        fill: "#dc3912",
-        stroke: "#ffffff",
-        "stroke-width": 1.5,
-      });
-      const cYang = mk("circle", {
-        cx,
-        cy: yYang,
-        r: subset.length === 1 ? 6.5 : 4.5,
-        fill: "#3366cc",
-        stroke: "#ffffff",
-        "stroke-width": 1.5,
-      });
-      svg.appendChild(cYin);
-      svg.appendChild(cYang);
+      svg.appendChild(
+        mk("circle", {
+          cx,
+          cy: yYin,
+          r: subset.length === 1 ? 6 : 4,
+          fill: "#dc3912",
+          stroke: "#ffffff",
+          "stroke-width": 1.5,
+        })
+      );
+      svg.appendChild(
+        mk("circle", {
+          cx,
+          cy: yYang,
+          r: subset.length === 1 ? 6.5 : 4.5,
+          fill: "#3366cc",
+          stroke: "#ffffff",
+          "stroke-width": 1.5,
+        })
+      );
 
-      // Hover hit column
       const colW = subset.length === 1 ? 120 : Math.max(16, plotW / subset.length);
       const hit = mk("rect", {
         x: cx - colW / 2,
@@ -318,7 +353,6 @@
       ].map((v) => `"${String(v).replace(/"/g, '""')}"`);
       lines.push(row.join(","));
     }
-    // UTF-8 BOM ensures Excel on macOS/Windows displays Traditional Chinese cleanly
     const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -330,7 +364,111 @@
     URL.revokeObjectURL(url);
   }
 
-  // --- Client-Side Instant *2.jpg Pie Chart Extractor ---
+  // --- Client-Side Connected-Component Pie Detector & OCR ---
+  function findTopPieCircleBbox(w, h, px) {
+    const step = Math.max(1, Math.floor(Math.min(w, h) / 420));
+    const gw = Math.floor(w / step);
+    const gh = Math.floor(h / step);
+    if (gw < 20 || gh < 20) return null;
+
+    const sat = new Uint8Array(gw * gh);
+    for (let gy = 0; gy < gh; gy++) {
+      const sy = gy * step;
+      for (let gx = 0; gx < gw; gx++) {
+        const [r, g, b] = px(gx * step, sy);
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 65) {
+          sat[gy * gw + gx] = 1;
+        }
+      }
+    }
+
+    const visited = new Uint8Array(gw * gh);
+    const minCells = Math.max(100, Math.floor(gw * gh * 0.0025));
+    const circles = [];
+    const qx = new Int32Array(gw * gh);
+    const qy = new Int32Array(gw * gh);
+
+    for (let gy = 0; gy < gh; gy++) {
+      for (let gx = 0; gx < gw; gx++) {
+        const startIdx = gy * gw + gx;
+        if (!sat[startIdx] || visited[startIdx]) continue;
+        visited[startIdx] = 1;
+        let head = 0,
+          tail = 0;
+        qx[tail] = gx;
+        qy[tail] = gy;
+        tail++;
+        let x0 = gx,
+          x1 = gx,
+          y0 = gy,
+          y1 = gy;
+
+        while (head < tail) {
+          const cxG = qx[head];
+          const cyG = qy[head];
+          head++;
+          if (cxG < x0) x0 = cxG;
+          if (cxG > x1) x1 = cxG;
+          if (cyG < y0) y0 = cyG;
+          if (cyG > y1) y1 = cyG;
+
+          for (let dy = -2; dy <= 2; dy++) {
+            const ny = cyG + dy;
+            if (ny < 0 || ny >= gh) continue;
+            for (let dx = -2; dx <= 2; dx++) {
+              const nx = cxG + dx;
+              if (nx < 0 || nx >= gw) continue;
+              const nIdx = ny * gw + nx;
+              if (sat[nIdx] && !visited[nIdx]) {
+                visited[nIdx] = 1;
+                qx[tail] = nx;
+                qy[tail] = ny;
+                tail++;
+              }
+            }
+          }
+        }
+
+        const cnt = tail;
+        const bw = x1 - x0 + 1;
+        const bh = y1 - y0 + 1;
+        if (cnt < minCells || bw < 18 || bh < 18) continue;
+        const aspect = bw / bh;
+        const fill = cnt / (bw * bh);
+        if (aspect >= 0.78 && aspect <= 1.28 && fill >= 0.45 && fill <= 0.96) {
+          circles.push([
+            y0 * step,
+            x0 * step,
+            Math.min(w - 1, (x1 + 1) * step + step),
+            Math.min(h - 1, (y1 + 1) * step + step),
+          ]);
+        }
+      }
+    }
+
+    if (!circles.length) return null;
+    circles.sort((a, b) => a[0] - b[0]);
+    const [ty0, tx0, tx1, ty1] = circles[0];
+    const pad = Math.max(6, step * 2);
+
+    let fx0 = w,
+      fx1 = 0,
+      fy0 = h,
+      fy1 = 0;
+    for (let y = Math.max(0, ty0 - pad); y < Math.min(h, ty1 + pad); y++) {
+      for (let x = Math.max(0, tx0 - pad); x < Math.min(w, tx1 + pad); x++) {
+        const [r, g, b] = px(x, y);
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 70) {
+          if (x < fx0) fx0 = x;
+          if (x > fx1) fx1 = x;
+          if (y < fy0) fy0 = y;
+          if (y > fy1) fy1 = y;
+        }
+      }
+    }
+    return fx1 > fx0 && fy1 > fy0 ? [fx0, fy0, fx1, fy1] : null;
+  }
+
   function ocrWithTemplates(inkGrid, templates) {
     if (!templates || !inkGrid.length || !inkGrid[0].length) return null;
     const gh = inkGrid.length;
@@ -454,7 +592,7 @@
     return null;
   }
 
-  function analyzeImageInBrowser(img, filename) {
+  function analyzeImageElement(img, filename) {
     const offscreen = document.createElement("canvas");
     offscreen.width = img.naturalWidth;
     offscreen.height = img.naturalHeight;
@@ -465,41 +603,26 @@
     const data = ctx.getImageData(0, 0, w, h).data;
 
     const px = (x, y) => {
-      const i = (y * w + x) * 4;
+      const cx = Math.max(0, Math.min(w - 1, x));
+      const cy = Math.max(0, Math.min(h - 1, y));
+      const i = (cy * w + cx) * 4;
       return [data[i], data[i + 1], data[i + 2]];
     };
 
-    let minX = w,
-      maxX = 0,
-      minY = h,
-      maxY = 0,
-      cnt = 0;
-    for (let y = Math.floor(h * 0.06); y < Math.floor(h * 0.37); y++) {
-      for (let x = Math.floor(w * 0.12); x < Math.floor(w * 0.72); x++) {
-        const [r, g, b] = px(x, y);
-        if (Math.max(r, g, b) - Math.min(r, g, b) > 70) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-          cnt++;
-        }
-      }
+    const bbox = findTopPieCircleBbox(w, h, px);
+    if (!bbox) {
+      throw new Error("在此圖片中找不到「(全日) 收陽燭定陰燭」藍紅圓餅圖，請確認上傳包含圓餅圖的圖片。");
     }
 
-    if (cnt < 300) {
-      throw new Error("找不到頂部「(全日) 收陽燭定陰燭」圓餅圖，請確認上傳的是 *2.jpg 完整圖片。");
-    }
-
+    const [minX, minY, maxX, maxY] = bbox;
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
     const R = (maxX - minX + (maxY - minY)) / 4;
 
-    // Draw preview crop of top pie chart
     const padP = Math.round(R * 0.35);
     const sx = Math.max(0, Math.floor(cx - R - padP));
     const sy = Math.max(0, Math.floor(cy - R - padP));
-    const sw = Math.min(w - sx, Math.ceil((R + padP) * 2.4));
+    const sw = Math.min(w - sx, Math.ceil((R + padP) * 2.35));
     const sh = Math.min(h - sy, Math.ceil((R + padP) * 2));
     els.testerCanvas.width = sw;
     els.testerCanvas.height = sh;
@@ -524,6 +647,7 @@
     }
 
     const yangAngle = (blueCount / N) * 100;
+    const yinAngle = 100 - yangAngle;
     const far = new Uint8Array(N).fill(1);
     for (let i = 0; i < N; i++) {
       if (sliceAt[i] !== sliceAt[(i - 1 + N) % N] || sliceAt[i] !== sliceAt[(i + 1) % N]) {
@@ -547,7 +671,7 @@
           const ai = Math.round((ang / (2 * Math.PI)) * N) % N;
           if (sliceAt[ai] !== target || !far[ai]) continue;
           const [r, g, b] = px(x, y);
-          if (Math.min(r, g, b) > 135) {
+          if (Math.min(r, g, b) > 125) {
             if (x < bx0) bx0 = x;
             if (x > bx1) bx1 = x;
             if (y < by0) by0 = y;
@@ -556,13 +680,14 @@
           }
         }
       }
-      if (wcnt < 12) return null;
-      const pad = Math.max(6, Math.round(R * 0.045));
+      if (wcnt < 10) return null;
+      const pad = Math.max(4, Math.round(R * 0.045));
       bx0 = Math.max(0, bx0 - pad);
       bx1 = Math.min(w - 1, bx1 + pad);
       by0 = Math.max(0, by0 - pad);
       by1 = Math.min(h - 1, by1 + pad);
 
+      const scale = Math.max(3, Math.min(7, Math.round(230 / Math.max(40, R))));
       const grid = [];
       for (let y = by0; y <= by1; y++) {
         const row = [];
@@ -574,9 +699,9 @@
               (rgb[2] - bg[2]) / Math.max(1, 255 - bg[2])) /
             3;
           alpha = Math.max(0, Math.min(1, alpha));
-          row.push(alpha, alpha, alpha);
+          for (let s = 0; s < scale; s++) row.push(alpha);
         }
-        grid.push(row, row, row);
+        for (let s = 0; s < scale; s++) grid.push(row);
       }
       return ocrWithTemplates(grid, state.templates);
     };
@@ -589,38 +714,216 @@
       yangPct = yangOcr;
       yinPct = yinOcr;
       methodNote = "雙重驗證通過：字元識別 (OCR) 與圓餅角度比例一致";
+    } else if (yangOcr !== null && yinOcr === null && Math.abs(yangOcr - yangAngle) <= 2.5) {
+      yangPct = yangOcr;
+      yinPct = Math.round((100 - yangOcr) * 10) / 10;
+      methodNote = "單側字元識別 + 互補角度驗證";
+    } else if (yinOcr !== null && yangOcr === null && Math.abs(yinOcr - yinAngle) <= 2.5) {
+      yinPct = yinOcr;
+      yangPct = Math.round((100 - yinOcr) * 10) / 10;
+      methodNote = "單側字元識別 + 互補角度驗證";
     } else {
       yangPct = Math.round(yangAngle * 10) / 10;
       yinPct = Math.round((100 - yangPct) * 10) / 10;
       methodNote = "幾何圓心角度測量 (3,600 射線取樣)";
     }
 
-    els.testerResult.hidden = false;
-    els.testerFileName.textContent = filename;
-    els.testerYang.textContent = `${yangPct.toFixed(1)}%`;
-    els.testerYin.textContent = `${yinPct.toFixed(1)}%`;
-    els.testerNote.textContent = methodNote;
+    showTesterOutput({ filename, yangPct, yinPct, note: methodNote });
   }
 
-  function handleImageFile(file) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
+  function isHeicMagic(buffer) {
+    if (!buffer || buffer.byteLength < 16) return false;
+    const bytes = new Uint8Array(buffer, 0, 16);
+    const boxType = String.fromCharCode(bytes[4], bytes[5], bytes[6], bytes[7]);
+    if (boxType !== "ftyp") return false;
+    const brand = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]).toLowerCase();
+    return ["heic", "heix", "hevc", "hevx", "mif1", "msf1"].includes(brand);
+  }
+
+  function loadHeic2AnyFromCdn() {
+    if (window.heic2any) return Promise.resolve(window.heic2any);
+    if (state.heicLibPromise) return state.heicLibPromise;
+    state.heicLibPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js";
+      script.onload = () => (window.heic2any ? resolve(window.heic2any) : reject(new Error("HEIC 解碼庫載入失敗")));
+      script.onerror = () => reject(new Error("無法載入 HEIC 瀏覽器解碼庫"));
+      document.head.appendChild(script);
+    });
+    return state.heicLibPromise;
+  }
+
+  async function tryLocalServerExtract(arrayBuffer, filename) {
+    try {
+      const resp = await fetch("/api/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: arrayBuffer,
+      });
+      if (resp.status === 404 || resp.status === 405) return null;
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      showTesterOutput({
+        filename,
+        yangPct: data.yang_pct,
+        yinPct: data.yin_pct,
+        note: `提取完成 (${data.method})`,
+        previewDataUrl: data.preview_data_url,
+      });
+      return true;
+    } catch (err) {
+      if (err && String(err.message || "").includes("Failed to fetch")) return null;
+      throw err;
+    }
+  }
+
+  function loadBlobIntoImage(blob) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blob);
       const img = new Image();
       img.onload = () => {
-        try {
-          analyzeImageInBrowser(img, file.name);
-        } catch (err) {
-          els.testerResult.hidden = false;
-          els.testerFileName.textContent = file.name;
-          els.testerYang.textContent = "—";
-          els.testerYin.textContent = "—";
-          els.testerNote.textContent = err.message || String(err);
-        }
+        URL.revokeObjectURL(url);
+        resolve(img);
       };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error("瀏覽器無法直接解碼此圖片格式"));
+      };
+      img.src = url;
+    });
+  }
+
+  async function handleImageFile(file) {
+    if (!file) return;
+    setStatus(`正在分析圖片：${file.name}…`);
+    try {
+      const buffer = await file.arrayBuffer();
+      const heic = isHeicMagic(buffer) || /\.(heic|heif)$/i.test(file.name);
+
+      if (heic) {
+        setStatus(`偵測到 iPhone HEIC 編碼 (${file.name})，正在解碼並提取…`);
+        const handledLocally = await tryLocalServerExtract(buffer, file.name);
+        if (handledLocally) return;
+
+        const heic2any = await loadHeic2AnyFromCdn();
+        const converted = await heic2any({
+          blob: new Blob([buffer], { type: "image/heic" }),
+          toType: "image/png",
+        });
+        const pngBlob = Array.isArray(converted) ? converted[0] : converted;
+        const img = await loadBlobIntoImage(pngBlob);
+        analyzeImageElement(img, file.name);
+        return;
+      }
+
+      try {
+        const img = await loadBlobIntoImage(file);
+        analyzeImageElement(img, file.name);
+      } catch (_decodeErr) {
+        // Fallback if a non-standard file format was dropped
+        const handledLocally = await tryLocalServerExtract(buffer, file.name);
+        if (handledLocally) return;
+        throw new Error("無法解碼此圖片檔案，請確認上傳的是 JPG / PNG / HEIC 圓餅圖圖片。");
+      }
+    } catch (err) {
+      setStatus(err.message || String(err), true);
+    } finally {
+      els.fileInput.value = "";
+    }
+  }
+
+  async function handleUrlExtract(rawUrl) {
+    const trimmed = (rawUrl || "").trim();
+    if (!trimmed) {
+      setStatus("請先貼上 Google Drive 圖片或資料夾連結。", true);
+      return;
+    }
+    setStatus("正在從連結載入圖片並提取百分比…");
+
+    try {
+      // 1. Try local preview backend first (handles any Drive file or folder URL seamlessly)
+      try {
+        const resp = await fetch(`/api/extract-drive?url=${encodeURIComponent(trimmed)}`);
+        if (resp.status !== 404 && resp.status !== 405) {
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+          showTesterOutput({
+            filename: data.filename || "Google Drive 圖片",
+            yangPct: data.yang_pct,
+            yinPct: data.yin_pct,
+            note: `已從 Google Drive 即時提取 (${data.method})`,
+            previewDataUrl: data.preview_data_url,
+          });
+          return;
+        }
+      } catch (localErr) {
+        if (!String(localErr.message || "").includes("Failed to fetch") && !String(localErr.message || "").includes("404")) {
+          throw localErr;
+        }
+      }
+
+      // 2. Static GitHub Pages fallback: load image URL or Drive file thumbnail in browser
+      let imgUrl = trimmed;
+      let displayLabel = trimmed.split("/").pop() || "遠端圖片";
+      const driveMatch = trimmed.match(/\/file\/d\/([A-Za-z0-9_-]{15,})/) || trimmed.match(/[?&]id=([A-Za-z0-9_-]{15,})/);
+      if (driveMatch) {
+        imgUrl = `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w2000`;
+        displayLabel = `Drive_${driveMatch[1].slice(0, 8)}.JPG`;
+      }
+
+      const resp = await fetch(imgUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const file = new File([blob], displayLabel, { type: blob.type || "image/png" });
+      await handleImageFile(file);
+    } catch (err) {
+      setStatus(
+        `無法直接從此連結讀取圖片（可能受跨網域限制或權限保護）。請下載圖片後點擊上方區域上傳，或使用 ⌘V 貼上截圖。(${err.message || err})`,
+        true
+      );
+    }
+  }
+
+  async function runSampleDemo() {
+    setStatus("正在載入 12282.JPG 範例圖片進行即時瀏覽器分析…");
+    try {
+      const resp = await fetch("data/sample_12282.png", { cache: "no-cache" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const img = await loadBlobIntoImage(blob);
+      analyzeImageElement(img, "12282.JPG (範例實測)");
+    } catch (err) {
+      setStatus(`載入範例失敗：${err.message || err}`, true);
+    }
+  }
+
+  function extractDroppedPayload(dt) {
+    if (!dt) return false;
+    if (dt.files && dt.files.length > 0) {
+      handleImageFile(dt.files[0]);
+      return true;
+    }
+    if (dt.items) {
+      for (const item of dt.items) {
+        if (item.kind === "file") {
+          const f = item.getAsFile();
+          if (f) {
+            handleImageFile(f);
+            return true;
+          }
+        }
+      }
+    }
+    const uri = dt.getData("text/uri-list") || dt.getData("text/plain");
+    if (uri && /^https?:\/\//i.test(uri.trim())) {
+      const firstLine = uri.trim().split(/\r?\n/)[0];
+      els.driveUrlInput.value = firstLine;
+      handleUrlExtract(firstLine);
+      return true;
+    }
+    return false;
   }
 
   async function init() {
@@ -644,23 +947,67 @@
       renderTable();
     });
 
-    els.dropZone.addEventListener("click", () => els.fileInput.click());
-    els.dropZone.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        els.fileInput.click();
+    els.fileInput.addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleImageFile(e.target.files[0]);
       }
     });
-    els.fileInput.addEventListener("change", (e) => handleImageFile(e.target.files[0]));
-    els.dropZone.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      els.dropZone.classList.add("dragover");
+
+    els.testSampleBtn.addEventListener("click", runSampleDemo);
+    els.analyzeUrlBtn.addEventListener("click", () => handleUrlExtract(els.driveUrlInput.value));
+    els.driveUrlInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        handleUrlExtract(els.driveUrlInput.value);
+      }
     });
-    els.dropZone.addEventListener("dragleave", () => els.dropZone.classList.remove("dragover"));
-    els.dropZone.addEventListener("drop", (e) => {
+
+    // Global dragover/drop prevention so dropping slightly outside dropZone doesn't navigate away
+    window.addEventListener("dragover", (e) => {
+      e.preventDefault();
+    });
+    window.addEventListener("drop", (e) => {
       e.preventDefault();
       els.dropZone.classList.remove("dragover");
-      if (e.dataTransfer.files.length) handleImageFile(e.dataTransfer.files[0]);
+      extractDroppedPayload(e.dataTransfer);
+    });
+
+    for (const target of [els.dropZone, els.testerCard]) {
+      target.addEventListener("dragenter", (e) => {
+        e.preventDefault();
+        els.dropZone.classList.add("dragover");
+      });
+      target.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+        els.dropZone.classList.add("dragover");
+      });
+      target.addEventListener("dragleave", (e) => {
+        if (!els.dropZone.contains(e.relatedTarget)) {
+          els.dropZone.classList.remove("dragover");
+        }
+      });
+    }
+
+    // Clipboard paste (Cmd+V / Ctrl+V) support anywhere on the page
+    document.addEventListener("paste", (e) => {
+      if (document.activeElement === els.driveUrlInput || document.activeElement === els.searchInput) {
+        return;
+      }
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type && item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            const f = new File([blob], "剪貼簿截圖.png", { type: blob.type });
+            handleImageFile(f);
+            els.testerCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            return;
+          }
+        }
+      }
     });
 
     try {

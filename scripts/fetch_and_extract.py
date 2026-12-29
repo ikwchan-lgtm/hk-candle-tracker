@@ -308,21 +308,30 @@ def load_image_rgb_rows(image_bytes: bytes) -> tuple[int, int, list[bytes]]:
     if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
         return _decode_png_pure_python(image_bytes)
 
-    # 3. Local CLI conversion fallback (macOS `sips` or ImageMagick `magick`)
-    with tempfile.TemporaryDirectory() as tmpdir:
+    # 3. Local CLI conversion fallback (ImageMagick `magick` or macOS `sips`)
+    with tempfile.TemporaryDirectory(dir="/tmp") as tmpdir:
         in_p = Path(tmpdir) / "input_img"
         out_p = Path(tmpdir) / "output.png"
         in_p.write_bytes(image_bytes)
+        magick_bin = shutil.which("magick") or ("/opt/homebrew/bin/magick" if Path("/opt/homebrew/bin/magick").exists() else None)
+        if magick_bin:
+            try:
+                subprocess.run([magick_bin, str(in_p), f"PNG24:{out_p}"], check=True, capture_output=True)
+                return _decode_png_pure_python(out_p.read_bytes())
+            except Exception:
+                pass
         if shutil.which("sips"):
-            subprocess.run(
-                ["sips", "-s", "format", "png", str(in_p), "--out", str(out_p)],
-                check=True,
-                capture_output=True,
-            )
-            return _decode_png_pure_python(out_p.read_bytes())
-        if shutil.which("magick"):
-            subprocess.run(["magick", str(in_p), f"PNG24:{out_p}"], check=True, capture_output=True)
-            return _decode_png_pure_python(out_p.read_bytes())
+            try:
+                env = {**os.environ, "TMPDIR": "/tmp"}
+                subprocess.run(
+                    ["sips", "-s", "format", "png", str(in_p), "--out", str(out_p)],
+                    check=True,
+                    capture_output=True,
+                    env=env,
+                )
+                return _decode_png_pure_python(out_p.read_bytes())
+            except Exception:
+                pass
 
     raise RuntimeError("Pillow is required to decode non-PNG images when sips/magick are absent.")
 
@@ -496,13 +505,112 @@ def _ocr_with_gemini_fallback(image_bytes: bytes) -> tuple[float, float] | None:
         return None
 
 
+def _find_top_pie_circle_bbox(w: int, h: int, rows: list[bytes]) -> tuple[int, int, int, int] | None:
+    """
+    Find the topmost circular pie-chart component of saturated pixels in the image.
+    Works across full 3-chart images, single-chart crops, and dark Google Drive preview screenshots,
+    automatically ignoring small legend dots and UI icons.
+    """
+    import collections
+
+    step = max(1, min(w, h) // 420)
+    gw, gh = w // step, h // step
+    if gw < 20 or gh < 20:
+        return None
+
+    sat = [[False] * gw for _ in range(gh)]
+    for gy in range(gh):
+        row = rows[gy * step]
+        for gx in range(gw):
+            idx = (gx * step) * 3
+            r, g, b = row[idx], row[idx + 1], row[idx + 2]
+            if max(r, g, b) - min(r, g, b) > 65:
+                sat[gy][gx] = True
+
+    visited = [[False] * gw for _ in range(gh)]
+    min_cells = max(100, int(gw * gh * 0.0025))
+    circles: list[tuple[int, int, int, int]] = []
+
+    for gy in range(gh):
+        for gx in range(gw):
+            if not sat[gy][gx] or visited[gy][gx]:
+                continue
+            q = collections.deque([(gx, gy)])
+            visited[gy][gx] = True
+            cnt = 0
+            x0 = x1 = gx
+            y0 = y1 = gy
+            while q:
+                cx_g, cy_g = q.popleft()
+                cnt += 1
+                if cx_g < x0:
+                    x0 = cx_g
+                if cx_g > x1:
+                    x1 = cx_g
+                if cy_g < y0:
+                    y0 = cy_g
+                if cy_g > y1:
+                    y1 = cy_g
+                # Bridge up to 2 grid cells so 1-3px white radial slice dividers stay in one component
+                for dy in (-2, -1, 0, 1, 2):
+                    ny = cy_g + dy
+                    if not (0 <= ny < gh):
+                        continue
+                    for dx in (-2, -1, 0, 1, 2):
+                        nx = cx_g + dx
+                        if 0 <= nx < gw and sat[ny][nx] and not visited[ny][nx]:
+                            visited[ny][nx] = True
+                            q.append((nx, ny))
+
+            bw = x1 - x0 + 1
+            bh = y1 - y0 + 1
+            if cnt < min_cells or bw < 18 or bh < 18:
+                continue
+            aspect = bw / float(bh)
+            fill = cnt / float(bw * bh)
+            if 0.78 <= aspect <= 1.28 and 0.45 <= fill <= 0.96:
+                circles.append(
+                    (
+                        y0 * step,
+                        x0 * step,
+                        min(w - 1, (x1 + 1) * step + step),
+                        min(h - 1, (y1 + 1) * step + step),
+                    )
+                )
+
+    if not circles:
+        return None
+    circles.sort(key=lambda c: c[0])
+    ty0, tx0, tx1, ty1 = circles[0]
+
+    pad = max(6, step * 2)
+    fx0, fx1, fy0, fy1 = w, 0, h, 0
+    for y in range(max(0, ty0 - pad), min(h, ty1 + pad)):
+        row = rows[y]
+        for x in range(max(0, tx0 - pad), min(w, tx1 + pad)):
+            idx = x * 3
+            r, g, b = row[idx], row[idx + 1], row[idx + 2]
+            if max(r, g, b) - min(r, g, b) > 70:
+                if x < fx0:
+                    fx0 = x
+                if x > fx1:
+                    fx1 = x
+                if y < fy0:
+                    fy0 = y
+                if y > fy1:
+                    fy1 = y
+    if fx1 <= fx0 or fy1 <= fy0:
+        return None
+    return fx0, fy0, fx1, fy1
+
+
 def extract_candle_pie_percentages(image_bytes: bytes) -> dict[str, float | str]:
     """
     Extract `陽燭` (Blue) and `陰燭` (Red) percentages from the top pie chart
     `(全日) 收陽燭定陰燭` in a `*2.jpg` Google Forms image.
 
     Combines:
-      1. Geometric radial slice measurement (3,600 rays)
+      1. Connected-component circular pie detector + 3,600-ray geometric measurement
       2. Alpha-unmixed white-label isolation + Tesseract OCR (when available)
       3. Built-in Arial 12x16 template OCR
       4. Optional Gemini Vision fallback (if GEMINI_API_KEY is set)
@@ -510,22 +618,8 @@ def extract_candle_pie_percentages(image_bytes: bytes) -> dict[str, float | str]
     w, h, rows = load_image_rgb_rows(image_bytes)
     templates: dict[str, list[float]] = json.loads(TEMPLATES_PATH.read_text(encoding="utf-8"))
 
-    # Locate the first pie chart in top ~36% of image, excluding right-hand legend (x < 0.72*w)
-    y_min_scan, y_max_scan = int(h * 0.06), int(h * 0.37)
-    x_min_scan, x_max_scan = int(w * 0.12), int(w * 0.72)
-
-    xs: list[int] = []
-    ys: list[int] = []
-    for y in range(y_min_scan, y_max_scan):
-        row = rows[y]
-        for x in range(x_min_scan, x_max_scan):
-            idx = x * 3
-            r, g, b = row[idx], row[idx + 1], row[idx + 2]
-            if max(r, g, b) - min(r, g, b) > 70:
-                xs.append(x)
-                ys.append(y)
-
-    if len(xs) < 400:
+    bbox = _find_top_pie_circle_bbox(w, h, rows)
+    if bbox is None:
         gemini_res = _ocr_with_gemini_fallback(image_bytes)
         if gemini_res:
             return {
@@ -535,9 +629,10 @@ def extract_candle_pie_percentages(image_bytes: bytes) -> dict[str, float | str]
             }
         raise ValueError("Could not locate top pie chart in image.")
 
-    cx = (min(xs) + max(xs)) / 2.0
-    cy = (min(ys) + max(ys)) / 2.0
-    radius = ((max(xs) - min(xs)) + (max(ys) - min(ys))) / 4.0
+    min_x, min_y, max_x, max_y = bbox
+    cx = (min_x + max_x) / 2.0
+    cy = (min_y + max_y) / 2.0
+    radius = ((max_x - min_x) + (max_y - min_y)) / 4.0
 
     # Sample 3,600 radial angles across text-free inner radii to classify Blue (陽燭) vs Red (陰燭)
     n_rays = 3600

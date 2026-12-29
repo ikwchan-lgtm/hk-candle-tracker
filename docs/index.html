@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>(全日) 收陽燭定陰燭 — 港股散戶每日投票統計</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=2" />
 </head>
 <body>
   <header class="topbar">
@@ -174,18 +174,38 @@
     </section>
 
     <!-- Instant Browser Image Tester -->
-    <section class="card tester-card" aria-labelledby="testerHeading">
+    <section id="testerCard" class="card tester-card" aria-labelledby="testerHeading">
       <div class="card-header">
         <div>
           <span class="eyebrow">即時圖片提取器 · Instant Image Analyzer</span>
-          <h2 id="testerHeading">手動上傳或拖放任何 <code>*2.jpg</code> 即時讀取百分比</h2>
+          <h2 id="testerHeading">上傳、拖放、貼上截圖 (⌘V) 或輸入 Google Drive 連結即時讀取百分比</h2>
         </div>
+        <button id="testSampleBtn" type="button" class="btn btn-outline">
+          載入 12282.JPG 實測
+        </button>
       </div>
-      <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="上傳或拖放圖片">
-        <input id="fileInput" type="file" accept="image/*" hidden />
-        <p class="drop-title">點擊選擇圖片，或將 <code>*2.jpg</code> 拖放到此處</p>
-        <p class="drop-sub">完全在瀏覽器本地運算（支援 Google Forms「(全日) 收陽燭定陰燭」圓餅圖截圖）</p>
+
+      <label id="dropZone" for="fileInput" class="drop-zone" aria-label="上傳或拖放圖片">
+        <input id="fileInput" class="sr-only" type="file" accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif" />
+        <span class="drop-title">點擊選擇圖片、拖放 <code>*2.jpg</code> 到此處，或直接按 <code>⌘V</code> / <code>Ctrl+V</code> 貼上截圖</span>
+        <span class="drop-sub">支援一般 JPG/PNG 截圖、iPhone HEIC 格式的 <code>.JPG</code> 檔案，以及單張圓餅圖截圖</span>
+      </label>
+
+      <div class="drive-url-bar">
+        <input
+          id="driveUrlInput"
+          type="url"
+          class="input-drive-url"
+          placeholder="或貼上 Google Drive 圖片檔案連結 (例如 https://drive.google.com/file/d/.../view)…"
+          aria-label="Google Drive 圖片連結"
+        />
+        <button id="analyzeUrlBtn" type="button" class="btn btn-primary">
+          從連結提取
+        </button>
       </div>
+
+      <div id="testerStatus" class="tester-status" hidden></div>
+
       <div id="testerResult" class="tester-result" hidden>
         <div class="tester-preview-wrap">
           <canvas id="testerCanvas" class="tester-canvas"></canvas>
@@ -215,6 +235,6 @@
     </div>
   </footer>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
