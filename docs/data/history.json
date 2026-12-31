@@ -2,9 +2,22 @@
   "title": "(全日) 收陽燭定陰燭 — 每日統計",
   "folder_id": "1AXu3G0Hc91tkDGqyn0pszylhd9VRd7cs",
   "folder_url": "https://drive.google.com/drive/folders/1AXu3G0Hc91tkDGqyn0pszylhd9VRd7cs",
-  "updated_at_hkt": "2026-12-30 10:21:15 HKT",
-  "total_records": 2,
+  "updated_at_hkt": "2026-12-31 10:21:05 HKT",
+  "total_records": 3,
   "records": [
+    {
+      "date": "2026-12-31",
+      "weekday": "Thu",
+      "weekday_zh": "星期四",
+      "filename": "12312.JPG",
+      "yang_pct": 34.2,
+      "yin_pct": 65.8,
+      "majority": "陰燭",
+      "file_id": "1Hq1S4PJd_pjy7fwOJCbMcfHrJRLDoPOH",
+      "view_url": "https://drive.google.com/file/d/1Hq1S4PJd_pjy7fwOJCbMcfHrJRLDoPOH/view",
+      "method": "tesseract+template+angle-verified",
+      "extracted_at_hkt": "2026-12-31 10:21:05 HKT"
+    },
     {
       "date": "2026-12-30",
       "weekday": "Wed",
